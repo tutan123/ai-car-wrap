@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/components/carwrapmodel.tsx","./src/components/viewer.tsx","./src/wrap/bodyparts.test.ts","./src/wrap/bodyparts.ts","./src/wrap/camerarig.test.ts","./src/wrap/camerarig.ts"],"version":"5.9.3"}

@@ -16,10 +16,12 @@ export function PipelinePanel({
   onRegenerate,
   onExport,
   onBaseline,
+  onRebake,
 }: {
   onRegenerate: (key: ViewKey) => void;
   onExport: () => void;
   onBaseline: () => void;
+  onRebake: () => void;
 }) {
   const views = useWrapStore((s) => s.views);
   const phase = useWrapStore((s) => s.phase);
@@ -83,6 +85,9 @@ export function PipelinePanel({
         </button>
         <button onClick={onExport} disabled={busy}>
           导出 GLB
+        </button>
+        <button onClick={onRebake} disabled={busy} title="不重新调 AI，用现有涂装图重新烘焙">
+          重新烘焙
         </button>
         <button onClick={onBaseline} disabled={busy} title="跳过 AI，烘焙基准网格图验证几何对齐">
           基准烘焙

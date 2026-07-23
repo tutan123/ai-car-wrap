@@ -48,8 +48,21 @@ async function rebakeAndApply(model: CarWrapModelHandle): Promise<void> {
   baked.forEach((tex, mesh) => model.applyWrapTexture(mesh, tex));
 }
 
-/** 主入口：用户发起一次车衣请求 */
-export async function runUserRequest(text: string, model: CarWrapModelHandle): Promise<void> {
+/** 只用现有视角图重新烘焙（不重新调用 AI —— 修复着色器/调参后免费用） */
+export async function rebakeOnly(model: CarWrapModelHandle): Promise<void> {
+  const store = useWrapStore.getState();
+  const doneCount = VIEW_KEYS.filter((k) => store.views[k].status === 'done').length;
+  if (doneCount === 0) {
+    store.addMessage('agent', '还没有已生成的视角图，请先在对话里描述车衣。');
+    return;
+  }
+  store.setPhase('baking', '重新烘焙中…');
+  await rebakeAndApply(model);
+  useWrapStore.getState().setPhase('done');
+  useWrapStore.getState().addMessage('agent', '已用现有涂装图重新烘焙。');
+}
+
+/** 主入口：用户发起一次车衣请求 */export async function runUserRequest(text: string, model: CarWrapModelHandle): Promise<void> {
   const store = useWrapStore.getState();
   store.addMessage('user', text);
   store.setPhase('planning', '正在理解你的设计意图…');

@@ -77,20 +77,30 @@ export function bakeWrapTextures(input: BakeInput): Map<THREE.Mesh, THREE.Textur
       uniform float uEnabled[5];
       varying vec3 vWorld;
       varying vec3 vNormal;
+
+      // 部分驱动（ANGLE/D3D）要求 sampler 下标必须是常量表达式 —— 用宏手动展开 5 个视角
+      #define SAMPLE_VIEW(i) \
+        if (uEnabled[i] > 0.5) { \
+          float w = pow(max(dot(n, uViewDir[i]), 0.0), 2.0); \
+          if (w > 1e-4) { \
+            vec4 clip = uVp[i] * vec4(vWorld, 1.0); \
+            vec2 tuv = clip.xy / clip.w * 0.5 + 0.5; \
+            if (all(greaterThanEqual(tuv, vec2(0.0))) && all(lessThanEqual(tuv, vec2(1.0)))) { \
+              acc += texture2D(uTex[i], tuv).rgb * w; \
+              wsum += w; \
+            } \
+          } \
+        }
+
       void main() {
         vec3 n = normalize(vNormal);
         vec3 acc = vec3(0.0);
         float wsum = 0.0;
-        for (int i = 0; i < 5; i++) {
-          if (uEnabled[i] < 0.5) continue;
-          float w = pow(max(dot(n, uViewDir[i]), 0.0), 2.0);
-          if (w < 1e-4) continue;
-          vec4 clip = uVp[i] * vec4(vWorld, 1.0);
-          vec2 tuv = clip.xy / clip.w * 0.5 + 0.5;
-          if (tuv.x < 0.0 || tuv.x > 1.0 || tuv.y < 0.0 || tuv.y > 1.0) continue;
-          acc += texture2D(uTex[i], tuv).rgb * w;
-          wsum += w;
-        }
+        SAMPLE_VIEW(0)
+        SAMPLE_VIEW(1)
+        SAMPLE_VIEW(2)
+        SAMPLE_VIEW(3)
+        SAMPLE_VIEW(4)
         vec3 col = wsum > 1e-4 ? acc / wsum : vec3(0.05); // 无视角覆盖(车底) → 深灰
         gl_FragColor = vec4(col, 1.0);
       }

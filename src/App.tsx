@@ -3,7 +3,7 @@ import { Viewer } from './components/Viewer';
 import { ChatPanel } from './components/ChatPanel';
 import { PipelinePanel } from './components/PipelinePanel';
 import type { CarWrapModelHandle } from './components/CarWrapModel';
-import { runUserRequest, regenerateView, runBaselineBake } from './pipeline';
+import { runUserRequest, regenerateView, runBaselineBake, rebakeOnly } from './pipeline';
 import { exportWrappedGLB } from './wrap/exporter';
 import { useWrapStore } from './store';
 import type { ViewKey } from './types';
@@ -34,6 +34,7 @@ export default function App() {
             if (m?.getRoot()) void exportWrappedGLB(m.getRoot()!);
           }}
           onBaseline={() => requireModel() && void runBaselineBake(requireModel()!)}
+          onRebake={() => requireModel() && void rebakeOnly(requireModel()!)}
         />
       </div>
     </div>

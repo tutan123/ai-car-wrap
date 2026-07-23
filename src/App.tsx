@@ -1,31 +1,40 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { Viewer } from './components/Viewer';
+import { ChatPanel } from './components/ChatPanel';
+import { PipelinePanel } from './components/PipelinePanel';
 import type { CarWrapModelHandle } from './components/CarWrapModel';
+import { runUserRequest, regenerateView, runBaselineBake } from './pipeline';
+import { exportWrappedGLB } from './wrap/exporter';
+import { useWrapStore } from './store';
+import type { ViewKey } from './types';
 
 export default function App() {
   const modelRef = useRef<CarWrapModelHandle | null>(null);
-  const [doorsOpen, setDoorsOpen] = useState(false);
+  const doorsOpen = useWrapStore((s) => s.doorsOpen);
+
+  const requireModel = (): CarWrapModelHandle | null => {
+    if (!modelRef.current) {
+      useWrapStore.getState().addMessage('agent', '模型还没加载好，稍等一下。');
+      return null;
+    }
+    return modelRef.current;
+  };
 
   return (
-    <div style={{ display: 'flex', height: '100%' }}>
-      <div style={{ flex: 1, position: 'relative' }}>
+    <div className="app-layout">
+      <div className="viewer-pane">
         <Viewer modelRef={modelRef} doorsOpen={doorsOpen} />
-        <button
-          onClick={() => setDoorsOpen((v) => !v)}
-          style={{
-            position: 'absolute',
-            bottom: 16,
-            left: 16,
-            padding: '8px 16px',
-            background: '#2a3040',
-            color: '#e6e9ef',
-            border: '1px solid #3a4155',
-            borderRadius: 8,
-            cursor: 'pointer',
+      </div>
+      <div className="side-pane">
+        <ChatPanel onSend={(text) => requireModel() && void runUserRequest(text, requireModel()!)} />
+        <PipelinePanel
+          onRegenerate={(key: ViewKey) => requireModel() && void regenerateView(key, requireModel()!)}
+          onExport={() => {
+            const m = requireModel();
+            if (m?.getRoot()) void exportWrappedGLB(m.getRoot()!);
           }}
-        >
-          {doorsOpen ? '关门' : '开门'}
-        </button>
+          onBaseline={() => requireModel() && void runBaselineBake(requireModel()!)}
+        />
       </div>
     </div>
   );

@@ -194,7 +194,8 @@ export const CarWrapModel = forwardRef<CarWrapModelHandle, { doorsOpen: boolean 
       []
     );
 
-    // 材质分配 + 覆盖件收集（只跑一次）
+    // 材质分配 + 覆盖件收集 —— 只在挂载时执行一次！
+    // （依赖 models 对象字面量会导致每次 React 渲染都把投影/改色材质重置回原厂漆）
     useEffect(() => {
       const bodyMeshes: THREE.Mesh[] = [];
       PARTS.forEach((p) => {
@@ -205,7 +206,8 @@ export const CarWrapModel = forwardRef<CarWrapModelHandle, { doorsOpen: boolean 
         });
       });
       bodyMeshesRef.current = bodyMeshes;
-    }, [models, materials]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     useImperativeHandle(ref, () => ({
       getBodyMeshes: () => bodyMeshesRef.current,

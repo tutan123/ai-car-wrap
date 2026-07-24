@@ -138,7 +138,23 @@ export function bakeWrapTextures(input: BakeInput): Map<THREE.Mesh, THREE.Textur
     scene.remove(bakeMesh);
 
     const dilated = dilate(renderer, rt, size, 3);
-    result.set(mesh, renderTargetToCanvasTexture(renderer, dilated, size));
+    const canvasTex = renderTargetToCanvasTexture(renderer, dilated, size);
+    // 调试钩子：收集烘焙结果 canvas + UV 范围，便于在浏览器控制台/自动化里检查
+    const uvAttr = geom.getAttribute('uv');
+    let uMin = Infinity, vMin = Infinity, uMax = -Infinity, vMax = -Infinity;
+    for (let i = 0; i < uvAttr.count; i++) {
+      uMin = Math.min(uMin, uvAttr.getX(i));
+      uMax = Math.max(uMax, uvAttr.getX(i));
+      vMin = Math.min(vMin, uvAttr.getY(i));
+      vMax = Math.max(vMax, uvAttr.getY(i));
+    }
+    (window as unknown as { __bakeDebug?: object[] }).__bakeDebug ??= [];
+    (window as unknown as { __bakeDebug: object[] }).__bakeDebug.push({
+      name: mesh.name,
+      uvRange: [uMin.toFixed(3), vMin.toFixed(3), uMax.toFixed(3), vMax.toFixed(3)],
+      dataUrl: canvasTex.image.toDataURL('image/png'),
+    });
+    result.set(mesh, canvasTex);
 
     rt.dispose();
     dilated.dispose();

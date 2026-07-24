@@ -4,7 +4,6 @@ import { ChatPanel } from './components/ChatPanel';
 import { PipelinePanel } from './components/PipelinePanel';
 import type { CarWrapModelHandle } from './components/CarWrapModel';
 import { runUserRequest, regenerateView, runBaselineBake, rebakeOnly } from './pipeline';
-import { exportWrappedGLB } from './wrap/exporter';
 import { useWrapStore } from './store';
 import type { ViewKey } from './types';
 
@@ -30,8 +29,12 @@ export default function App() {
         <PipelinePanel
           onRegenerate={(key: ViewKey) => requireModel() && void regenerateView(key, requireModel()!)}
           onExport={() => {
-            const m = requireModel();
-            if (m?.getRoot()) void exportWrappedGLB(m.getRoot()!);
+            useWrapStore
+              .getState()
+              .addMessage(
+                'agent',
+                '投影车衣是运行时 shader 效果，暂不支持导出进 GLB（后续会用 UV 重展开补回导出功能）。'
+              );
           }}
           onBaseline={() => requireModel() && void runBaselineBake(requireModel()!)}
           onRebake={() => requireModel() && void rebakeOnly(requireModel()!)}

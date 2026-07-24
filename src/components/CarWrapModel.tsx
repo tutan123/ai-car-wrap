@@ -10,6 +10,9 @@ import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { isBodyPanel, type PartName } from '../wrap/bodyParts';
+import { applyWrapProjection } from '../wrap/projectionMaterial';
+import type { ViewCamera } from '../wrap/cameraRig';
+import type { ViewKey } from '../types';
 
 const PARTS: { name: PartName; path: string }[] = [
   { name: 'EXT', path: '/models/lynkco09/Lynkco09_EXT_d.glb' },
@@ -52,9 +55,12 @@ export interface CarWrapModelHandle {
   getBodyMeshes(): THREE.Mesh[];
   /** 车身（覆盖件）包围盒，绑定姿态 */
   getBounds(): THREE.Box3;
-  /** 把烘焙好的贴图贴到指定网格（复制车漆材质 + map） */
-  applyWrapTexture(mesh: THREE.Mesh, tex: THREE.Texture): void;
-  /** 改色膜模式：清掉贴图、改车漆参数 */
+  /** 给所有覆盖件贴上投影车衣（调用前必须 resetToBindPose —— bindMatrix 取当前矩阵） */
+  applyWrapProjectionAll(
+    views: ViewCamera[],
+    images: Record<ViewKey, HTMLImageElement | null>
+  ): void;
+  /** 改色膜模式：普通车漆材质，改颜色/质感 */
   setBodyColor(c: BodyColor): void;
   /** 所有门/尾箱归位到绑定姿态并刷新矩阵（取图/烘焙前调用） */
   resetToBindPose(): void;
@@ -158,8 +164,6 @@ export const CarWrapModel = forwardRef<CarWrapModelHandle, { doorsOpen: boolean 
     const rootRef = useRef<THREE.Group>(null);
     const bodyMeshesRef = useRef<THREE.Mesh[]>([]);
     const doorGroupsRef = useRef<Record<string, THREE.Group | null>>({});
-    // 每个覆盖件网格当前的车衣材质（applyWrapTexture 创建）
-    const wrapMatsRef = useRef<Map<THREE.Mesh, THREE.MeshPhysicalMaterial>>(new Map());
 
     const models: Record<string, THREE.Group> = {};
     PARTS.forEach((p) => {
@@ -214,32 +218,32 @@ export const CarWrapModel = forwardRef<CarWrapModelHandle, { doorsOpen: boolean 
         });
         return box;
       },
-      applyWrapTexture: (mesh, tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.flipY = false;
-        let mat = wrapMatsRef.current.get(mesh);
-        if (!mat) {
-          mat = new THREE.MeshPhysicalMaterial({ ...BODY_PARAMS });
-          wrapMatsRef.current.set(mesh, mat);
-        }
-        mat.map = tex;
-        mat.color.set(0xffffff);
-        mat.needsUpdate = true;
-        mesh.material = mat;
+      applyWrapProjectionAll: (views, images) => {
+        const fallback = new THREE.Color(0x1a1a1a); // 车底等无覆盖区域
+        bodyMeshesRef.current.forEach((mesh) => {
+          applyWrapProjection(
+            mesh,
+            {
+              roughness: BODY_PARAMS.roughness,
+              metalness: BODY_PARAMS.metalness,
+              clearcoat: BODY_PARAMS.clearcoat,
+              clearcoatRoughness: BODY_PARAMS.clearcoatRoughness,
+            },
+            { views, images, fallbackColor: fallback }
+          );
+        });
       },
       setBodyColor: (c) => {
         bodyMeshesRef.current.forEach((mesh) => {
-          let mat = wrapMatsRef.current.get(mesh);
-          if (!mat) {
-            mat = new THREE.MeshPhysicalMaterial({ ...BODY_PARAMS });
-            wrapMatsRef.current.set(mesh, mat);
-          }
-          mat.map = null;
-          mat.color.set(c.hex);
-          mat.roughness = c.roughness;
-          mat.metalness = c.metalness;
-          mat.needsUpdate = true;
-          mesh.material = mat;
+          const old = mesh.material as THREE.Material & { __wrapTexs?: (THREE.Texture | null)[] };
+          old?.__wrapTexs?.forEach((t) => t?.dispose());
+          old?.dispose?.();
+          mesh.material = new THREE.MeshPhysicalMaterial({
+            ...BODY_PARAMS,
+            color: new THREE.Color(c.hex),
+            roughness: c.roughness,
+            metalness: c.metalness,
+          });
         });
       },
       resetToBindPose: () => {

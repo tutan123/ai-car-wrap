@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { VIEW_KEYS, type ViewKey } from './types';
 import { buildCameraRig, type ViewCamera } from './wrap/cameraRig';
 import { renderReferenceImages } from './wrap/referenceRenderer';
-import { bakeWrapTextures } from './wrap/baker';
 import { makeBaselineImages, waitImages } from './wrap/baselineImages';
 import { planBrief, generateViewImage } from './api';
 import { useWrapStore } from './store';
@@ -31,11 +30,10 @@ function loadImage(dataUrl: string): Promise<HTMLImageElement> {
   });
 }
 
-/** 烘焙当前 store 里所有 done 视角的图，贴回车身 */
+/** 把当前 store 里所有 done 视角的图投影贴回车身 */
 async function rebakeAndApply(model: CarWrapModelHandle): Promise<void> {
   const s = useWrapStore.getState();
   model.resetToBindPose();
-  const meshes = model.getBodyMeshes();
   const rig = buildCameraRig(model.getBounds());
 
   const images = {} as Record<ViewKey, HTMLImageElement | null>;
@@ -44,8 +42,7 @@ async function rebakeAndApply(model: CarWrapModelHandle): Promise<void> {
     images[k] = v.status === 'done' && v.dataUrl ? await loadImage(v.dataUrl) : null;
   }
 
-  const baked = bakeWrapTextures({ meshes, views: rig, images, textureSize: 1024 });
-  baked.forEach((tex, mesh) => model.applyWrapTexture(mesh, tex));
+  model.applyWrapProjectionAll(rig, images);
 }
 
 /** 只用现有视角图重新烘焙（不重新调用 AI —— 修复着色器/调参后免费用） */
@@ -158,19 +155,17 @@ export async function regenerateView(key: ViewKey, model: CarWrapModelHandle): P
   }
 }
 
-/** 调试用：跳过 AI，直接烘焙 5 张基准网格图 —— 验证"严丝合缝"的几何正确性 */
+/** 调试用：跳过 AI，直接投影 5 张基准网格图 —— 验证"严丝合缝"的几何正确性 */
 export async function runBaselineBake(model: CarWrapModelHandle): Promise<void> {
   const store = useWrapStore.getState();
-  store.setPhase('baking', '基准贴图烘焙中（验证几何对齐）…');
+  store.setPhase('baking', '基准贴图投影中（验证几何对齐）…');
   model.resetToBindPose();
-  const meshes = model.getBodyMeshes();
   const rig = buildCameraRig(model.getBounds());
   const images = makeBaselineImages(1024);
   await waitImages(images);
-  const baked = bakeWrapTextures({ meshes, views: rig, images, textureSize: 1024 });
-  baked.forEach((tex, mesh) => model.applyWrapTexture(mesh, tex));
+  model.applyWrapProjectionAll(rig, images);
   useWrapStore.getState().setPhase('done');
   useWrapStore
     .getState()
-    .addMessage('agent', '基准贴图已烘焙：检查网格线是否跨部件连续、字母是否出现在正确的面上。');
+    .addMessage('agent', '基准贴图已投影：检查网格线是否跨部件连续、字母是否出现在正确的面上。');
 }

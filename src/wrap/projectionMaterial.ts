@@ -20,6 +20,20 @@ export interface WrapProjectionInput {
   images: Record<ViewKey, HTMLImageElement | null>;
   /** 无视角覆盖区域（车底等）的兜底色 */
   fallbackColor: THREE.Color;
+  /** 局部编辑层（点击区域换皮）：在基础车衣之上按 3D 距离 mask 叠加 */
+  editLayer?: EditLayer | null;
+}
+
+export interface EditLayer {
+  image: HTMLImageElement;
+  /** 编辑相机的 projection * view 矩阵（透视或正交均可） */
+  vpMatrix: THREE.Matrix4;
+  /** 指向编辑相机的单位向量 */
+  viewDir: THREE.Vector3;
+  /** 选中点（绑定姿态世界坐标） */
+  center: THREE.Vector3;
+  /** 影响半径（米） */
+  radius: number;
 }
 
 interface WrapUniforms {
@@ -29,6 +43,12 @@ interface WrapUniforms {
   uTex: { value: (THREE.Texture | null)[] };
   uEnabled: { value: number[] };
   uFallback: { value: THREE.Color };
+  uEditEnabled: { value: number };
+  uEditVp: { value: THREE.Matrix4 };
+  uEditTex: { value: THREE.Texture | null };
+  uEditViewDir: { value: THREE.Vector3 };
+  uEditCenter: { value: THREE.Vector3 };
+  uEditRadius: { value: number };
 }
 
 /**
@@ -75,6 +95,14 @@ export function applyWrapProjection(
     clearcoatRoughness: base.clearcoatRoughness,
   });
 
+  const edit = input.editLayer ?? null;
+  let editTex: THREE.Texture | null = null;
+  if (edit) {
+    editTex = new THREE.Texture(edit.image);
+    editTex.needsUpdate = true;
+    editTex.colorSpace = THREE.SRGBColorSpace;
+  }
+
   const uniforms: WrapUniforms = {
     uBindMatrix: { value: bindMatrix },
     uVp: { value: vp },
@@ -82,6 +110,12 @@ export function applyWrapProjection(
     uTex: { value: texs },
     uEnabled: { value: enabled },
     uFallback: { value: input.fallbackColor },
+    uEditEnabled: { value: edit ? 1 : 0 },
+    uEditVp: { value: edit?.vpMatrix ?? new THREE.Matrix4() },
+    uEditTex: { value: editTex },
+    uEditViewDir: { value: edit?.viewDir ?? new THREE.Vector3(0, 0, 1) },
+    uEditCenter: { value: edit?.center ?? new THREE.Vector3() },
+    uEditRadius: { value: edit?.radius ?? 0.4 },
   };
 
   mat.onBeforeCompile = (shader) => {
@@ -111,6 +145,12 @@ export function applyWrapProjection(
          uniform sampler2D uTex[5];
          uniform float uEnabled[5];
          uniform vec3 uFallback;
+         uniform float uEditEnabled;
+         uniform mat4 uEditVp;
+         uniform sampler2D uEditTex;
+         uniform vec3 uEditViewDir;
+         uniform vec3 uEditCenter;
+         uniform float uEditRadius;
          varying vec3 vWrapWorld;
          varying vec3 vWrapNormal;
 
@@ -135,7 +175,22 @@ export function applyWrapProjection(
            WRAP_VIEW(2)
            WRAP_VIEW(3)
            WRAP_VIEW(4)
-           return wsum > 1e-4 ? acc / wsum : uFallback;
+           vec3 col = wsum > 1e-4 ? acc / wsum : uFallback;
+
+           // 局部编辑层：3D 距离 mask + 面向编辑相机 + 视锥内，覆盖在基础车衣之上
+           if (uEditEnabled > 0.5) {
+             vec4 eclip = uEditVp * vec4(vWrapWorld, 1.0);
+             if (eclip.w > 0.0) {
+               vec2 etuv = eclip.xy / eclip.w * 0.5 + 0.5;
+               float dist = distance(vWrapWorld, uEditCenter);
+               float m = 1.0 - smoothstep(uEditRadius * 0.7, uEditRadius, dist);
+               m *= pow(max(dot(n, uEditViewDir), 0.0), 2.0);
+               if (m > 1e-4 && all(greaterThanEqual(etuv, vec2(0.0))) && all(lessThanEqual(etuv, vec2(1.0)))) {
+                 col = mix(col, texture2D(uEditTex, etuv).rgb, m);
+               }
+             }
+           }
+           return col;
          }`
       )
       .replace(
@@ -150,6 +205,6 @@ export function applyWrapProjection(
   old?.__wrapTexs?.forEach((t) => t?.dispose());
   old?.dispose?.();
 
-  (mat as unknown as { __wrapTexs: (THREE.Texture | null)[] }).__wrapTexs = texs;
+  (mat as unknown as { __wrapTexs: (THREE.Texture | null)[] }).__wrapTexs = [...texs, editTex];
   mesh.material = mat;
 }

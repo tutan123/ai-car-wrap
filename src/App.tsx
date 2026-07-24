@@ -3,7 +3,7 @@ import { Viewer } from './components/Viewer';
 import { ChatPanel } from './components/ChatPanel';
 import { PipelinePanel } from './components/PipelinePanel';
 import type { CarWrapModelHandle } from './components/CarWrapModel';
-import { runUserRequest, regenerateView, runBaselineBake, rebakeOnly } from './pipeline';
+import { runUserRequest, regenerateView, runBaselineBake, rebakeOnly, runRegionEdit } from './pipeline';
 import { useWrapStore } from './store';
 import type { ViewKey } from './types';
 
@@ -25,7 +25,15 @@ export default function App() {
         <Viewer modelRef={modelRef} doorsOpen={doorsOpen} />
       </div>
       <div className="side-pane">
-        <ChatPanel onSend={(text) => requireModel() && void runUserRequest(text, requireModel()!)} />
+        <ChatPanel
+          onSend={(text) => {
+            const m = requireModel();
+            if (!m) return;
+            // 有选区 → 区域重绘；否则 → 整车流程
+            if (useWrapStore.getState().region) void runRegionEdit(text, m);
+            else void runUserRequest(text, m);
+          }}
+        />
         <PipelinePanel
           onRegenerate={(key: ViewKey) => requireModel() && void regenerateView(key, requireModel()!)}
           onExport={() => {

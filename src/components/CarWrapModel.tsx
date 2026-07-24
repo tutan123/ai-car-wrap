@@ -10,9 +10,10 @@ import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { isBodyPanel, type PartName } from '../wrap/bodyParts';
-import { applyWrapProjection } from '../wrap/projectionMaterial';
+import { applyWrapProjection, type EditLayer } from '../wrap/projectionMaterial';
 import type { ViewCamera } from '../wrap/cameraRig';
 import type { ViewKey } from '../types';
+import { useWrapStore } from '../store';
 
 const PARTS: { name: PartName; path: string }[] = [
   { name: 'EXT', path: '/models/lynkco09/Lynkco09_EXT_d.glb' },
@@ -58,7 +59,8 @@ export interface CarWrapModelHandle {
   /** 给所有覆盖件贴上投影车衣（调用前必须 resetToBindPose —— bindMatrix 取当前矩阵） */
   applyWrapProjectionAll(
     views: ViewCamera[],
-    images: Record<ViewKey, HTMLImageElement | null>
+    images: Record<ViewKey, HTMLImageElement | null>,
+    editLayer?: EditLayer | null
   ): void;
   /** 改色膜模式：普通车漆材质，改颜色/质感 */
   setBodyColor(c: BodyColor): void;
@@ -220,7 +222,7 @@ export const CarWrapModel = forwardRef<CarWrapModelHandle, { doorsOpen: boolean 
         });
         return box;
       },
-      applyWrapProjectionAll: (views, images) => {
+      applyWrapProjectionAll: (views, images, editLayer) => {
         const fallback = new THREE.Color(0x1a1a1a); // 车底等无覆盖区域
         bodyMeshesRef.current.forEach((mesh) => {
           applyWrapProjection(
@@ -231,7 +233,7 @@ export const CarWrapModel = forwardRef<CarWrapModelHandle, { doorsOpen: boolean 
               clearcoat: BODY_PARAMS.clearcoat,
               clearcoatRoughness: BODY_PARAMS.clearcoatRoughness,
             },
-            { views, images, fallbackColor: fallback }
+            { views, images, fallbackColor: fallback, editLayer }
           );
         });
       },
@@ -257,8 +259,45 @@ export const CarWrapModel = forwardRef<CarWrapModelHandle, { doorsOpen: boolean 
       getRoot: () => rootRef.current,
     }));
 
+    // 区域换皮：点击选区（pickMode 时）。把命中点换算到绑定姿态坐标并捕获当前相机。
+    const handlePick = (e: any) => {
+      const { pickMode, setRegion, setPickMode, addMessage } = useWrapStore.getState();
+      if (!pickMode) return;
+      const hit = e.object as THREE.Mesh;
+      if (!bodyMeshesRef.current.includes(hit)) {
+        addMessage('agent', '那里不是车身覆盖件（玻璃/轮胎不贴膜），请点车漆部分。');
+        return;
+      }
+      e.stopPropagation();
+
+      const cam = e.camera as THREE.PerspectiveCamera;
+      const matrixWorld = cam.matrixWorld.toArray();
+      const camPos = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+      const viewDir = camPos.clone().sub(e.point).normalize();
+
+      // 命中点 → 局部坐标 → 绑定姿态世界坐标（门开着点选也能正确归位）
+      const nowInv = hit.matrixWorld.clone().invert();
+      const pLocal = e.point.clone().applyMatrix4(nowInv);
+      Object.values(doorGroupsRef.current).forEach((g) => g?.rotation.set(0, 0, 0));
+      rootRef.current?.updateMatrixWorld(true);
+      const pBind = pLocal.clone().applyMatrix4(hit.matrixWorld);
+
+      setRegion({
+        point: pBind.toArray() as [number, number, number],
+        meshName: hit.name,
+        matrixWorld,
+        fov: cam.fov,
+        near: cam.near,
+        far: cam.far,
+        aspect: cam.aspect,
+        viewDir: viewDir.toArray() as [number, number, number],
+      });
+      setPickMode(false);
+      addMessage('agent', `已选中区域（${hit.name}）。直接在对话里告诉我要把这块改成什么。`);
+    };
+
     return (
-      <group ref={rootRef} scale={1.6} position={[0, -0.5, 0]}>
+      <group ref={rootRef} scale={1.6} position={[0, -0.5, 0]} onPointerDown={handlePick}>
         <Suspense fallback={null}>
           <primitive object={models['EXT']} />
           <primitive object={models['INT']} />

@@ -16,12 +16,13 @@ export async function planBrief(userInput: string, history: ChatMessage[]): Prom
 /** 调代理的 /api/image（image-01 图生图），返回 dataURL */
 export async function generateViewImage(
   prompt: string,
-  referenceDataUrl: string
+  referenceDataUrl: string,
+  aspectRatio?: string
 ): Promise<{ dataUrl: string; usedReference: boolean }> {
   const res = await fetch('/api/image', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ prompt, referenceDataUrl }),
+    body: JSON.stringify({ prompt, referenceDataUrl, aspectRatio }),
   });
   if (!res.ok) throw new Error(`生图失败: ${(await res.json().catch(() => ({}))).error ?? res.status}`);
   const { imageBase64, usedReference } = (await res.json()) as {

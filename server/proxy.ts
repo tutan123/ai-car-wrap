@@ -150,11 +150,11 @@ async function callImageApi(payload: Record<string, unknown>) {
   };
 }
 
-async function handleImage(body: { prompt?: string; referenceDataUrl?: string }) {
+async function handleImage(body: { prompt?: string; referenceDataUrl?: string; aspectRatio?: string }) {
   const base = {
     model: 'image-01',
     prompt: body.prompt ?? '',
-    aspect_ratio: '1:1',
+    aspect_ratio: body.aspectRatio || '1:1',
     response_format: 'base64',
     n: 1,
   };

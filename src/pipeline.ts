@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { VIEW_KEYS, type ViewKey } from './types';
 import { buildCameraRig, type ViewCamera } from './wrap/cameraRig';
-import { renderReferenceImages } from './wrap/referenceRenderer';
+import { renderReferenceImages, renderReferenceFromCamera } from './wrap/referenceRenderer';
 import { makeBaselineImages, waitImages } from './wrap/baselineImages';
 import { planBrief, generateViewImage } from './api';
 import { useWrapStore } from './store';
+import type { EditLayer } from './wrap/projectionMaterial';
 import type { CarWrapModelHandle } from './components/CarWrapModel';
 
 /** 简易并发限制 */
@@ -30,7 +31,7 @@ function loadImage(dataUrl: string): Promise<HTMLImageElement> {
   });
 }
 
-/** 把当前 store 里所有 done 视角的图投影贴回车身 */
+/** 把当前 store 里所有 done 视角的图（+ 编辑层）投影贴回车身 */
 async function rebakeAndApply(model: CarWrapModelHandle): Promise<void> {
   const s = useWrapStore.getState();
   model.resetToBindPose();
@@ -42,7 +43,19 @@ async function rebakeAndApply(model: CarWrapModelHandle): Promise<void> {
     images[k] = v.status === 'done' && v.dataUrl ? await loadImage(v.dataUrl) : null;
   }
 
-  model.applyWrapProjectionAll(rig, images);
+  let editLayer: EditLayer | null = null;
+  if (s.editLayer) {
+    const e = s.editLayer;
+    editLayer = {
+      image: await loadImage(e.dataUrl),
+      vpMatrix: new THREE.Matrix4().fromArray(e.vpMatrix),
+      viewDir: new THREE.Vector3().fromArray(e.viewDir),
+      center: new THREE.Vector3().fromArray(e.center),
+      radius: e.radius,
+    };
+  }
+
+  model.applyWrapProjectionAll(rig, images, editLayer);
 }
 
 /** 只用现有视角图重新烘焙（不重新调用 AI —— 修复着色器/调参后免费用） */
@@ -57,6 +70,101 @@ export async function rebakeOnly(model: CarWrapModelHandle): Promise<void> {
   await rebakeAndApply(model);
   useWrapStore.getState().setPhase('done');
   useWrapStore.getState().addMessage('agent', '已用现有涂装图重新烘焙。');
+}
+
+/** MiniMax image-01 支持的宽高比 */
+const SUPPORTED_RATIOS: [string, number][] = [
+  ['1:1', 1],
+  ['4:3', 4 / 3],
+  ['3:4', 3 / 4],
+  ['3:2', 3 / 2],
+  ['2:3', 2 / 3],
+  ['16:9', 16 / 9],
+  ['9:16', 9 / 16],
+];
+
+function nearestRatio(aspect: number): [string, number] {
+  let best = SUPPORTED_RATIOS[0];
+  for (const r of SUPPORTED_RATIOS) {
+    if (Math.abs(r[1] - aspect) < Math.abs(best[1] - aspect)) best = r;
+  }
+  return best;
+}
+
+/** 区域换皮：把选中区域按用户指令局部重绘并叠加 */
+export async function runRegionEdit(text: string, model: CarWrapModelHandle): Promise<void> {
+  const store = useWrapStore.getState();
+  const region = store.region;
+  if (!region) {
+    store.addMessage('agent', '请先点「区域换皮」再在车身上选一个区域。');
+    return;
+  }
+  store.addMessage('user', text);
+  store.setPhase('generating', '正在渲染选区视角参考图…');
+
+  try {
+    // 1. 用选区时捕获的相机重建视角（宽高比对齐到 MiniMax 支持的最近比例）
+    const [ratioName, ratio] = nearestRatio(region.aspect);
+    const cam = new THREE.PerspectiveCamera(region.fov, ratio, region.near, region.far);
+    cam.matrixWorld.fromArray(region.matrixWorld);
+    cam.matrixWorld.decompose(cam.position, cam.quaternion, cam.scale);
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+
+    model.resetToBindPose();
+    const meshes = model.getBodyMeshes();
+
+    // 2. 渲染该视角白模参考图，并在选区位置画红圈标记（引导 AI 改对地方）
+    const W = 1024;
+    const H = Math.round(W / ratio);
+    const rawRef = renderReferenceFromCamera(meshes, cam, W, H);
+    const refImg = await loadImage(rawRef);
+
+    const markerCanvas = document.createElement('canvas');
+    markerCanvas.width = W;
+    markerCanvas.height = H;
+    const ctx = markerCanvas.getContext('2d')!;
+    ctx.drawImage(refImg, 0, 0, W, H);
+    const center = new THREE.Vector3().fromArray(region.point);
+    const ndc = center.clone().project(cam); // 相机此时 matrixWorldInverse 已就绪
+    const sx = (ndc.x * 0.5 + 0.5) * W;
+    const sy = (0.5 - ndc.y * 0.5) * H; // canvas y 向下
+    ctx.strokeStyle = '#ff3355';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(sx, sy, Math.min(W, H) * 0.08, 0, Math.PI * 2);
+    ctx.stroke();
+    const markedRef = markerCanvas.toDataURL('image/png');
+
+    // 3. MiniMax 局部重绘
+    useWrapStore.getState().setPhase('generating', 'AI 正在重绘选区…');
+    const prompt =
+      'Keep the exact same camera angle, composition and car shape as the reference image. ' +
+      `Only modify the car's paint/livery inside the area marked by the red circle: ${text}. ` +
+      'Keep everything outside the red circle unchanged. Keep windows, lights, wheels and tires unchanged.';
+    const { dataUrl } = await generateViewImage(prompt, markedRef, ratioName);
+
+    // 4. 应用编辑层
+    useWrapStore.getState().setEditLayer({
+      dataUrl,
+      vpMatrix: new THREE.Matrix4()
+        .multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+        .toArray(),
+      viewDir: region.viewDir,
+      center: region.point,
+      radius: useWrapStore.getState().editRadius,
+    });
+    useWrapStore.getState().setPhase('baking', '叠加到车身…');
+    await rebakeAndApply(model);
+    useWrapStore.getState().setRegion(null);
+    useWrapStore.getState().setPhase('done');
+    useWrapStore
+      .getState()
+      .addMessage('agent', '选区已重绘并叠加。不满意可以重新选区再来一次，或调半径。');
+  } catch (e) {
+    useWrapStore.getState().setPhase('error');
+    useWrapStore.getState().addMessage('agent', `区域重绘失败：${(e as Error).message}`);
+  }
 }
 
 /** 主入口：用户发起一次车衣请求 */export async function runUserRequest(text: string, model: CarWrapModelHandle): Promise<void> {

@@ -14,6 +14,30 @@ export interface HistoryEntry {
   images: Partial<Record<ViewKey, string>>;
 }
 
+/** 点击选区时捕获的相机信息（用于重建同一视角渲染参考图 + 编辑层投影矩阵） */
+export interface RegionPick {
+  /** 选中点（绑定姿态世界坐标） */
+  point: [number, number, number];
+  meshName: string;
+  /** 相机世界矩阵 16 元素 */
+  matrixWorld: number[];
+  fov: number;
+  near: number;
+  far: number;
+  aspect: number;
+  /** 指向相机的单位向量 */
+  viewDir: [number, number, number];
+}
+
+/** 已应用的编辑层（内存态，不落盘） */
+export interface EditLayerState {
+  dataUrl: string;
+  vpMatrix: number[]; // 16 元素
+  viewDir: [number, number, number];
+  center: [number, number, number];
+  radius: number;
+}
+
 interface WrapState {
   messages: ChatMessage[];
   brief: DesignBrief | null;
@@ -24,6 +48,14 @@ interface WrapState {
   history: HistoryEntry[];
   /** 最近一次的 5 视角白模参考图（单视角重生成时复用） */
   references: Partial<Record<ViewKey, string>>;
+  /** 区域换皮：选区模式开关 */
+  pickMode: boolean;
+  /** 当前选中的区域（含相机捕获） */
+  region: RegionPick | null;
+  /** 区域影响半径（米） */
+  editRadius: number;
+  /** 当前生效的编辑层 */
+  editLayer: EditLayerState | null;
 
   addMessage(role: ChatMessage['role'], text: string): void;
   setPhase(phase: Phase, detail?: string): void;
@@ -31,6 +63,10 @@ interface WrapState {
   setView(key: ViewKey, patch: Partial<ViewImage>): void;
   setDoorsOpen(open: boolean): void;
   setReferences(refs: Partial<Record<ViewKey, string>>): void;
+  setPickMode(on: boolean): void;
+  setRegion(region: RegionPick | null): void;
+  setEditRadius(r: number): void;
+  setEditLayer(layer: EditLayerState | null): void;
   pushHistory(): void;
   popHistory(): HistoryEntry | undefined;
 }
@@ -55,6 +91,10 @@ export const useWrapStore = create<WrapState>((set, get) => ({
   doorsOpen: false,
   history: [],
   references: {},
+  pickMode: false,
+  region: null,
+  editRadius: 0.4,
+  editLayer: null,
 
   addMessage: (role, text) => set((s) => ({ messages: [...s.messages, { role, text }] })),
   setPhase: (phase, detail = '') => set({ phase, phaseDetail: detail }),
@@ -63,6 +103,12 @@ export const useWrapStore = create<WrapState>((set, get) => ({
     set((s) => ({ views: { ...s.views, [key]: { ...s.views[key], ...patch } } })),
   setDoorsOpen: (doorsOpen) => set({ doorsOpen }),
   setReferences: (references) => set({ references }),
+  setPickMode: (pickMode) =>
+    // 进入选区模式：清空旧选区；退出：保留选区（handlePick 选完后会退出 pickMode）
+    set(pickMode ? { pickMode, region: null } : { pickMode }),
+  setRegion: (region) => set({ region }),
+  setEditRadius: (editRadius) => set({ editRadius }),
+  setEditLayer: (editLayer) => set({ editLayer }),
   pushHistory: () =>
     set((s) => ({
       history: [
